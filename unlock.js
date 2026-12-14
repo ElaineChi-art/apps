@@ -1,15 +1,15 @@
-/* 共用解鎖：加密 App（一試地圖、案件追蹤、契約審閱）在主畫面版沒有鑰匙時，輸入一次「解鎖碼」即可。
+/* 共用解鎖（每個 App 各自一把鑰匙，同一組解鎖碼）：加密 App（一試地圖、案件追蹤、契約審閱）在主畫面版沒有鑰匙時，輸入一次「解鎖碼」即可。
    解鎖碼經 PBKDF2-SHA256（60 萬次）推導，解開 /apps/kw.json 裡包起來的鑰匙；鑰匙只存在這支手機。 */
 (function () {
   const norm = s => String(s || '').toLowerCase().replace(/[^0-9a-z]/g, '');
   const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-  async function open(code) {
+  async function open(code, app) {
     const r = await fetch('/apps/kw.json', { cache: 'no-cache' }); if (!r.ok) throw new Error('讀不到解鎖資料，請確認網路');
     const w = await r.json(); const enc = new TextEncoder();
     const base = await crypto.subtle.importKey('raw', enc.encode(norm(code)), 'PBKDF2', false, ['deriveKey']);
     const dk = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: b64(w.salt), iterations: w.iter, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
-    try { const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(w.iv), additionalData: enc.encode('unlock') }, dk, b64(w.ct)); return new TextDecoder().decode(pt); }
-    catch (e) { throw new Error('解鎖碼不對，請再確認一次'); }
+    try { const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(w.iv), additionalData: enc.encode('unlock') }, dk, b64(w.ct)); const t = new TextDecoder().decode(pt); if (t[0] !== '{') return t; const m = JSON.parse(t); if (!m[app]) throw new Error('這組解鎖碼不含此 App'); return m[app]; }
+    catch (e) { throw new Error(e.message && e.message.includes('App') ? e.message : '解鎖碼不對，請再確認一次'); }
   }
   function ask(title) {
     return new Promise(res => {
@@ -29,7 +29,7 @@
       f.onsubmit = async ev => {
         ev.preventDefault(); if (norm(i.value).length < 12) { m.textContent = '解鎖碼是 12 碼'; return; }
         m.style.color = 'inherit'; m.textContent = '解鎖中…';
-        try { const k = await open(i.value); d.remove(); res(k); } catch (e) { m.style.color = '#e5484d'; m.textContent = e.message; }
+        try { const k = await open(i.value, title); d.remove(); res(k); } catch (e) { m.style.color = '#e5484d'; m.textContent = e.message; }
       };
     });
   }
